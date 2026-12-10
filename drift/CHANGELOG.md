@@ -1,6 +1,20 @@
 ## 2.36.0
 
 - Add `collate` method to column builders.
+- Make step-by-step migrations atomic and resumable: Each migration step now
+  runs in its own transaction together with the `user_version` update. If a
+  migration is interrupted (e.g. because the process is killed or a step
+  fails), the partial changes of the interrupted step are rolled back instead
+  of leaving the database in a half-migrated state that could no longer be
+  opened. When the database is opened again, the migration resumes at the last
+  completed step. Foreign keys are now also disabled around all migration
+  steps and restored afterwards, even when a step fails.
+- Fix `Migrator.alterTable` leaving `PRAGMA foreign_keys` and
+  `PRAGMA legacy_alter_table` in a modified state when the migration failed.
+- Add `UpdateStatement.replaceOptimistic`, which replaces a row only if all
+  columns still hold the values they had when the row was read. This makes
+  concurrent modifications to the same row visible to the caller instead of
+  silently overwriting them (optimistic concurrency control).
 - Fix `withReferences` mixing up prefetched rows when a table references the same table more than once.
 - Remote: Use the dialect of the server inside transactions instead of always assuming sqlite.
 - Fix `cast<DriftAny>()` writing its operand twice, which generated invalid SQL.

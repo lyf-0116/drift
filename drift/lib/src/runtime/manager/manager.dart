@@ -1059,6 +1059,28 @@ abstract class RootTableManager<
     return $state.db.update($state._tableAsTableInfo).replace(entity);
   }
 
+  /// Replaces the old version of [entity] like [replace] does, but performs
+  /// an optimistic concurrency check to avoid silently overwriting a
+  /// concurrent modification: The row is only updated if every column set on
+  /// [expected] still holds that value in the database.
+  ///
+  /// Typically, [expected] is the row as it was read before making changes
+  /// and [entity] is the updated row to write. If another writer has
+  /// modified or deleted the row in the meantime, this method returns `false`
+  /// without writing anything, making the conflict apparent to the caller
+  /// instead of silently overwriting the other writer's change.
+  ///
+  /// Returns `true` if the row was replaced, or `false` if a concurrent
+  /// modification was detected.
+  Future<bool> replaceOptimistic(
+    Insertable<$Dataclass> expected,
+    Insertable<$Dataclass> entity,
+  ) {
+    return $state.db
+        .update($state._tableAsTableInfo)
+        .replaceOptimistic(expected, entity);
+  }
+
   /// Replace multiple rows in the table
   ///
   /// If any of the [entities] has an absent value (set to null on the [DataClass] or

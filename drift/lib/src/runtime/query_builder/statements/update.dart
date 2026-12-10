@@ -164,6 +164,61 @@ class UpdateStatement<T extends Table, D> extends Query<T, D>
     _updatedFields.removeWhere((key, _) => primaryKeys.contains(key));
   }
 
+  /// Replaces the old version of [entity] like [replace] does, but performs
+  /// an optimistic concurrency check to avoid silently overwriting a
+  /// concurrent modification: The row is only updated if every column set on
+  /// [expected] still holds that value in the database.
+  ///
+  /// Typically, [expected] is the row as it was read before making changes
+  /// and [entity] is the updated row to write. If another writer has
+  /// modified or deleted the row in the meantime, the values in the database
+  /// no longer match [expected] and this method returns `false` without
+  /// writing anything. This makes the conflict apparent to the caller, which
+  /// can then re-read the row and merge or retry, instead of silently
+  /// overwriting the other writer's change (a "lost update").
+  ///
+  /// Like [replace], this implicitly applies a [where] clause matching the
+  /// primary key of [entity], so you may not add your own [where] clause.
+  /// Columns that are absent on [expected] (for instance when it is a
+  /// companion with only some fields set) are not part of the concurrency
+  /// check.
+  ///
+  /// Returns `true` if the row was replaced, or `false` if a concurrent
+  /// modification was detected.
+  Future<bool> replaceOptimistic(
+    Insertable<D> expected,
+    Insertable<D> entity,
+  ) async {
+    _prepareReplace(entity);
+
+    // _prepareReplace applied a where clause matching the primary key of
+    // [entity]. Additionally require all columns set on [expected] to still
+    // hold those values, so that the update only goes through if the row
+    // hasn't been changed since it was read.
+    final primaryKeys = _sourceTable.$primaryKey.map((c) => c.$name).toSet();
+    Expression<bool>? guard;
+
+    expected.toColumns(false).forEach((columnName, value) {
+      if (primaryKeys.contains(columnName)) return;
+
+      final column = _sourceTable.columnsByName[columnName];
+      if (column == null) return;
+
+      // An `IS` comparison considers two NULL values equal, matching the
+      // semantics of comparing data classes in Dart.
+      final comparison = column.isExp(value);
+      guard = guard == null ? comparison : guard! & comparison;
+    });
+
+    final currentGuard = guard;
+    if (currentGuard != null) {
+      whereExpr = Where(whereExpr!.predicate & currentGuard);
+    }
+
+    final updatedRows = await _performQuery();
+    return updatedRows != 0;
+  }
+
   /// Write column names and values from the map
   @internal
   void writeInsertable(

@@ -163,6 +163,34 @@ void main() {
     );
   });
 
+  test('manager - replaceOptimistic', () async {
+    final obj = await db.managers.categories.createReturning(
+      (o) => o(priority: Value(CategoryPriority.low), description: "Low"),
+    );
+
+    // A write based on the current row succeeds.
+    final replaced = await db.managers.categories.replaceOptimistic(
+      obj,
+      obj.copyWith(description: "Updated"),
+    );
+    expect(replaced, isTrue);
+
+    // A write based on the now-stale row is detected as a conflict.
+    final conflict = await db.managers.categories.replaceOptimistic(
+      obj,
+      obj.copyWith(description: "Stale write"),
+    );
+    expect(conflict, isFalse);
+
+    expect(
+      await db.managers.categories
+          .filter(((f) => f.id(obj.id)))
+          .getSingle()
+          .then((value) => value.description),
+      "Updated",
+    );
+  });
+
   test('manager - delete', () async {
     // Create a row
     final obj1 = await db.managers.categories.createReturning(

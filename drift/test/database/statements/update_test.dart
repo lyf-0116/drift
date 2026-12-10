@@ -108,6 +108,47 @@ void main() {
     });
   });
 
+  group('generates optimistic replace statements', () {
+    test('adds a concurrency guard for all expected columns', () async {
+      const oldRow = TodoEntry(
+        id: RowId(3),
+        title: 'Title',
+        content: 'Old content',
+        status: TodoStatus.workInProgress,
+        // category and targetDate are null
+      );
+
+      await db
+          .update(db.todosTable)
+          .replaceOptimistic(
+            oldRow,
+            oldRow.copyWith(content: 'Updated content'),
+          );
+
+      verify(
+        executor.runUpdate(
+          'UPDATE "todos" SET "title" = ?, "content" = ?, '
+          '"target_date" = ?, "category" = ?, "status" = ? '
+          'WHERE "id" = ? AND (((("title" IS ? AND "content" IS ?) AND '
+          '"target_date" IS ?) AND "category" IS ?) AND "status" IS ?);',
+          const [
+            'Title',
+            'Updated content',
+            null,
+            null,
+            'workInProgress',
+            3,
+            'Title',
+            'Old content',
+            null,
+            null,
+            'workInProgress',
+          ],
+        ),
+      );
+    });
+  });
+
   test('does not update with invalid data', () {
     // The length of a title must be between 4 and 16 chars
 

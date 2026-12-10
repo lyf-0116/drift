@@ -83,18 +83,17 @@ in debug modes.
 
 ### Transactions
 
-Drift doesn't run migrations in a transaction by default, since some pragmas can't be changed
-inside a transaction. Without one, a step that throws or gets interrupted (for instance because
-the app was terminated) leaves the database partially migrated: the statements of that step that
-already ran are kept, but the stored schema version is still the one from before that step.
-The next time the database is opened, the step runs again and can fail, for instance because a
-column it renames no longer exists under its old name.
-
-Running each step in its own transaction, as the example above does, avoids this: either all
-changes of a step are applied or none of them are. Since drift updates the schema version
-(`PRAGMA user_version`) after each step, the next attempt starts with the step that didn't
-complete. To apply the entire upgrade atomically instead, wrap the `runMigrationSteps` call in
+`runMigrationSteps` runs each step in its own transaction and records the completed schema
+version (`PRAGMA user_version`) in that same transaction. So either all changes of a step are
+applied or none of them are: A step that throws or gets interrupted (for instance because
+the app was terminated) is rolled back, and the next time the database is opened, the migration
+resumes with the step that didn't complete instead of failing on a half-migrated schema.
+To apply the entire upgrade atomically instead, wrap the `runMigrationSteps` call in
 a single `transaction`.
+
+Foreign keys are disabled around the migration steps and re-enabled afterwards, since
+`PRAGMA foreign_keys` has no effect inside a transaction and `alterTable` needs foreign
+keys disabled while re-creating a table.
 
 Pragmas that can't be changed in a transaction need to be set before the migration steps run.
 In particular, `PRAGMA foreign_keys` has no effect inside a transaction, which is why the example

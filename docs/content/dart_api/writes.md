@@ -32,6 +32,15 @@ Future updateTodo(Todo entry) {
   return update(todos).replace(entry);
 }
 
+Future<bool> updateTodoSafely(Todo readEarlier, Todo updated) {
+  // replaceOptimistic works like replace, but only writes if every column of
+  // the row still holds the value it had when the row was read. If another
+  // writer changed (or deleted) the row in the meantime, nothing is written
+  // and this returns false, so the conflict is visible to the caller instead
+  // of silently overwriting the other change.
+  return update(todos).replaceOptimistic(readEarlier, updated);
+}
+
 Future feelingLazy() {
   // delete the oldest nine tasks
   return (delete(todos)..where((t) => t.id.isSmallerThanValue(10))).go();

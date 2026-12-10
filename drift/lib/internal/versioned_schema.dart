@@ -102,26 +102,65 @@ abstract base class VersionedSchema {
       );
     }
 
-    for (var target = from; target < to;) {
-      final newVersion = await steps(target, database);
-      assert(newVersion > target);
+    // Complex migrations (like `Migrator.alterTable`) need foreign keys to be
+    // disabled. Since changing that pragma has no effect inside a transaction
+    // and each step runs in its own transaction now, disable foreign keys
+    // around all steps (this mirrors the recommended migration pattern from
+    // the documentation).
+    var reenableForeignKeys = false;
+    if (database.executor.dialect == SqlDialect.sqlite) {
+      final foreignKeysEnabled = await database
+          .customSelect('PRAGMA foreign_keys')
+          .map((row) => row.read<bool>('foreign_keys'))
+          .getSingle();
 
-      // Saving the schema version after each step prevents the schema of the
-      // database diverging from what's stored in `user_version` if a migration
-      // fails halfway.
-      // We can only reliably do this for sqlite3 at the moment since managing
-      // schema versions happens at a lower layer and is not current exposed to
-      // the query builder.
-      if (database.executor.dialect == SqlDialect.sqlite) {
-        try {
-          await database.customStatement('pragma user_version = $newVersion');
-        } on Object {
-          // On some databases, most notably Turso cloud instances, we can't
-          // use the user_version pragma.
-        }
+      if (foreignKeysEnabled) {
+        reenableForeignKeys = true;
+        await database.customStatement('PRAGMA foreign_keys = OFF');
       }
+    }
 
-      target = newVersion;
+    try {
+      for (var target = from; target < to;) {
+        // Each step runs in its own transaction, and the `user_version` bump
+        // recording the completed step is part of that same transaction.
+        // This means that a step is either applied completely or not at all:
+        // If the migration is interrupted (e.g. because the process is killed
+        // or a step throws), the partial changes of the interrupted step are
+        // rolled back. When the database is opened again, the migration
+        // resumes at the last completed step instead of failing on a
+        // half-migrated schema (which could previously make the database
+        // impossible to open or silently corrupt data).
+        final newVersion = await database.transaction(() async {
+          final newVersion = await steps(target, database);
+          assert(newVersion > target);
+
+          // Saving the schema version after each step prevents the schema of
+          // the database diverging from what's stored in `user_version` if a
+          // migration fails halfway.
+          // We can only reliably do this for sqlite3 at the moment since
+          // managing schema versions happens at a lower layer and is not
+          // currently exposed to the query builder.
+          if (database.executor.dialect == SqlDialect.sqlite) {
+            try {
+              await database.customStatement(
+                'pragma user_version = $newVersion',
+              );
+            } on Object {
+              // On some databases, most notably Turso cloud instances, we
+              // can't use the user_version pragma.
+            }
+          }
+
+          return newVersion;
+        });
+
+        target = newVersion;
+      }
+    } finally {
+      if (reenableForeignKeys) {
+        await database.customStatement('PRAGMA foreign_keys = ON');
+      }
     }
   }
 }
